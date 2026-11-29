@@ -1,5 +1,5 @@
 import { DeliveryUncertain, failureDetail } from "./delivery.ts";
-import { type Deps, prompt } from "./harness.ts";
+import { type Deps, laneDoriCmd, prompt } from "./harness.ts";
 import { runHook } from "./hooks.ts";
 import { flushInbox, sendOrThrow, tellLead } from "./inbox.ts";
 import { Refusal } from "./refusal.ts";
@@ -113,7 +113,11 @@ export async function dutyTick(d: Deps): Promise<DutyEvent[]> {
         await sendOrThrow(
           d,
           lane.key,
-          prompt("nudge.md", { key: lane.key, minutes: String(Math.floor(idleMin)), dori: d.doriCmd }),
+          prompt("nudge.md", {
+            key: lane.key,
+            minutes: String(Math.floor(idleMin)),
+            dori: laneDoriCmd(d, lane.key, lane.sessionRef.runtime),
+          }),
           "duty",
         );
         events.push({ lane: lane.key, action: `nudge-${lane.nudges}` });

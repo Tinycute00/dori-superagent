@@ -1,13 +1,13 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { shq } from "./delivery.ts";
-import { prompt, type Deps } from "./harness.ts";
+import { laneDoriCmd, prompt, type Deps } from "./harness.ts";
 import { settled, tellLead, type SendResult } from "./inbox.ts";
 import { Refusal } from "./refusal.ts";
 import { runHook } from "./hooks.ts";
 import { refText } from "./refs.ts";
 import { groupId } from "./runtime/group.ts";
-import { openSession } from "./runtime/types.ts";
+import { AGENT_SESSION_KINDS, openSession } from "./runtime/types.ts";
 import { KEY_RE, reservedKey, type Lane } from "./store-types.ts";
 
 export async function startLane(
@@ -26,13 +26,14 @@ export async function startLane(
   // Checked before anything is written or opened: a missing brief was a raw ENOENT, and a missing cwd went on to the runtime.
   if (!existsSync(briefFile)) throw new Refusal(`no brief file ${briefFile}`);
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Refusal(`no directory ${cwd}`);
+  const rt = d.runtimes.lane;
+  const hosted = AGENT_SESSION_KINDS.has(rt.kind);
   const briefPath = d.store.briefPath(key);
-  const footer = prompt("lane-footer.md", { key, dori: d.doriCmd });
+  const footer = prompt("lane-footer.md", { key, dori: laneDoriCmd(d, key, rt.kind) });
   await Bun.write(briefPath, `${readFileSync(briefFile, "utf8").trimEnd()}\n\n${footer}`);
 
   // The group is the caller's own when it runs in a session of the selected runtime (a lane opened from the lead's
-  // workspace stays there); otherwise herdr gets a new "dori" workspace and hc this home's group label.
-  const rt = d.runtimes.default;
+  // workspace stays there); otherwise herdr gets a new "dori" workspace and hc/omo-host this home's group label.
   const self = d.runtimes.selfAny(process.env);
   const group =
     opts.group ??
@@ -41,8 +42,15 @@ export async function startLane(
   const kickoff = `Read your brief at ${briefPath} and execute it. Your lane key is ${key}.`;
   const ref = await openSession(
     rt,
-    { name: key, role: "lane", container: "tab", cwd, env: { DORI_LANE: key, DORI_HOME: d.store.root }, group },
-    `${d.agentCmd} ${shq(kickoff)}`,
+    {
+      name: key,
+      role: "lane",
+      container: "tab",
+      cwd,
+      env: hosted ? {} : { DORI_LANE: key, DORI_HOME: d.store.root },
+      group,
+    },
+    hosted ? kickoff : `${d.agentCmd} ${shq(kickoff)}`,
   );
 
   const now = d.now();

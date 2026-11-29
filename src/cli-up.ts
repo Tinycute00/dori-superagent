@@ -70,7 +70,10 @@ function runtimeLine(d: Deps): string {
 }
 
 export function status(d: Deps): void {
-  console.log(runtimeLine(d));
+  const line = runtimeLine(d);
+  const lane = d.laneChoice();
+  console.log(line);
+  if (lane !== undefined) console.log(`LANE_RUNTIME ${lane.kind} (from ${lane.source})`);
   const roles = d.store.roles();
   const show = (ref: SessionRef | undefined) => (ref ? refText(ref) : "-");
   console.log(`lead=${show(roles.lead)} duty=${show(roles.duty)} home=${d.store.root}`);

@@ -67,7 +67,7 @@ export class ChosenRuntimes extends Runtimes {
       failure = e instanceof Error ? e : new Error(String(e));
     }
     // Without a choice the selected kind is never read: `default` throws the failure first.
-    super(choice?.kind ?? "hc", make);
+    super(choice?.kind ?? "hc", make, placement.lane);
     this.choice = choice;
     this.failure = failure;
   }
@@ -75,11 +75,6 @@ export class ChosenRuntimes extends Runtimes {
   override get default(): SessionRuntime {
     if (this.failure) throw this.failure;
     return super.default;
-  }
-
-  /** Where new lanes open: the config's `laneRuntime`, else the selected (default) runtime. */
-  get lane(): SessionRuntime {
-    return this.placement.lane === undefined ? this.default : this.for({ runtime: this.placement.lane, id: "" });
   }
 
   /** Where the lead session lives: the config's `leadRuntime`, else the selected (default) runtime. */

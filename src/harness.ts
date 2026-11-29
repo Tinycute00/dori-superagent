@@ -8,7 +8,13 @@ import { HcRuntime } from "./runtime/hc/index.ts";
 import { OmoHostRuntime } from "./runtime/omo-host/index.ts";
 import { HerdrRuntime } from "./runtime/herdr/index.ts";
 import { Runtimes } from "./runtime/registry.ts";
-import { type RuntimeChoice, readRuntimeChoice } from "./runtime/select.ts";
+import {
+  type LaneRuntimeChoice,
+  type RuntimeChoice,
+  readLaneRuntimeChoice,
+  readRuntimeChoice,
+} from "./runtime/select.ts";
+import { AGENT_SESSION_KINDS, type RuntimeKind } from "./runtime/types.ts";
 import { Store } from "./store.ts";
 import { type HostLoad, KEY_RE, type Role, reservedKey } from "./store-types.ts";
 import { Telemetry, type Usage } from "./telemetry.ts";
@@ -20,10 +26,12 @@ const CLI = resolve(import.meta.dir, "cli.ts");
 
 export type Deps = {
   readonly store: Store;
-  /** The session runtimes: `default` opens new sessions, `for(ref)` reaches a stored one on its own runtime. */
+  /** The session runtimes: `default` opens lead/duty/loops, `lane` opens lanes, `for(ref)` reaches a stored one. */
   readonly runtimes: Runtimes;
-  /** Which runtime new sessions open on, and why (`dori status` prints it). Throws when none can be chosen. */
+  /** Which terminal runtime new lead/duty/loop sessions open on, and why (`dori status` prints it). Throws when none can be chosen. */
   readonly choice: () => RuntimeChoice;
+  /** Where new lanes open when configured separately from `runtime` (`DORI_LANE_RUNTIME` or `laneRuntime` in config.json). */
+  readonly laneChoice: () => LaneRuntimeChoice | undefined;
   readonly exec: Exec;
   readonly now: () => number;
   readonly agentCmd: string;
@@ -32,13 +40,34 @@ export type Deps = {
   readonly usage: Usage;
 };
 
+/**
+ * The `dori` command embedded in a lane's prompts. Terminal runtimes carry `DORI_HOME` and `DORI_LANE` in the shell's
+ * own env; an agent-session runtime (`omo-host`) runs in the host's env instead, so missing variables ride on `env`.
+ */
+export const laneDoriCmd = (d: Pick<Deps, "doriCmd" | "store">, key: string, runtime: RuntimeKind): string => {
+  if (!AGENT_SESSION_KINDS.has(runtime)) return d.doriCmd;
+  const vars: string[] = [];
+  if (!/(?:^|\s)DORI_HOME=/.test(d.doriCmd)) vars.push(`DORI_HOME=${shq(d.store.root)}`);
+  if (!/(?:^|\s)DORI_LANE=/.test(d.doriCmd)) vars.push(`DORI_LANE=${shq(key)}`);
+  return vars.length > 0 ? `env ${vars.join(" ")} ${d.doriCmd}` : d.doriCmd;
+};
+
 /** The runtime is chosen on first use, so commands that open or reach no session work without one installed. */
 export const defaultDeps = (): Deps => {
   const store = new Store();
+  const configPath = join(store.root, "config.json");
   let chosen: RuntimeChoice | undefined;
+  let laneChosen: LaneRuntimeChoice | undefined;
+  let laneRead = false;
   let runtimes: Runtimes | undefined;
-  const choice = (): RuntimeChoice =>
-    (chosen ??= readRuntimeChoice({ env: process.env, configPath: join(store.root, "config.json") }));
+  const choice = (): RuntimeChoice => (chosen ??= readRuntimeChoice({ env: process.env, configPath }));
+  const laneChoice = (): LaneRuntimeChoice | undefined => {
+    if (!laneRead) {
+      laneChosen = readLaneRuntimeChoice({ env: process.env, configPath });
+      laneRead = true;
+    }
+    return laneChosen;
+  };
   return {
     store,
     get runtimes() {
@@ -51,10 +80,12 @@ export const defaultDeps = (): Deps => {
             : k === "omo-host"
               ? new OmoHostRuntime(spawnExec)
               : new HerdrRuntime(spawnExec, process.env["DORI_HERDR_SESSION"]),
+        () => laneChoice()?.kind,
       );
       return runtimes;
     },
     choice,
+    laneChoice,
     exec: spawnExec,
     now: Date.now,
     agentCmd: process.env["DORI_AGENT_CMD"] ?? "omo",

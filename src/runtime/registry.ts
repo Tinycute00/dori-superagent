@@ -11,14 +11,21 @@ const nonEmpty = (value: string | undefined): string | undefined =>
 export class Runtimes {
   private readonly built = new Map<RuntimeKind, SessionRuntime>();
 
-  /** `selected` may be lazy: a stored session's runtime (`for(ref)`) never needs the choice to be made. */
+  /** `selected` and `selectedLane` may be lazy: a stored session's runtime (`for(ref)`) never needs a choice to be made. */
   constructor(
     private readonly selected: RuntimeKind | (() => RuntimeKind),
     private readonly make: (kind: RuntimeKind) => SessionRuntime,
+    private readonly selectedLane?: RuntimeKind | (() => RuntimeKind | undefined),
   ) {}
 
   get default(): SessionRuntime {
     return this.of(typeof this.selected === "function" ? this.selected() : this.selected);
+  }
+
+  /** Where new lanes open: the configured lane runtime when set, else `default`. */
+  get lane(): SessionRuntime {
+    const kind = typeof this.selectedLane === "function" ? this.selectedLane() : this.selectedLane;
+    return kind === undefined ? this.default : this.of(kind);
   }
 
   for(ref: SessionRef): SessionRuntime {

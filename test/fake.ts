@@ -5,11 +5,13 @@ import type { Deps } from "../src/harness.ts";
 import type { Exec } from "../src/runtime/exec.ts";
 import { HcRuntime } from "../src/runtime/hc/index.ts";
 import { HerdrRuntime } from "../src/runtime/herdr/index.ts";
+import { OmoHostRuntime } from "../src/runtime/omo-host/index.ts";
 import { Runtimes } from "../src/runtime/registry.ts";
-import type { AgentStatus, SessionRef, TerminalKind } from "../src/runtime/types.ts";
+import type { AgentStatus, RuntimeKind, SessionRef, TerminalKind } from "../src/runtime/types.ts";
 import { Store, type HostLoad } from "../src/store.ts";
 import type { DutyCounts, TelemetryEvent, Usage } from "../src/telemetry.ts";
 import { FakeHc } from "./fake-hc.ts";
+import { FakeOmoHost } from "./fake-omo-host.ts";
 
 /** A herdr pane ref, the form every herdr-world test addresses sessions by. */
 export const href = (id: string): SessionRef => ({ runtime: "herdr", id });
@@ -32,6 +34,8 @@ export class World {
   panes = new Map<string, Pane>();
   /** The hc terminals, for deps({ runtime: "hc" }); its calls are recorded in `calls` too. */
   hc = new FakeHc();
+  /** The omo host sessions, for deps({ laneRuntime: "omo-host" }); its calls are recorded in `calls` too. */
+  omoHost = new FakeOmoHost();
   calls: { cmd: string; argv: readonly string[] }[] = [];
   clock = 1_000_000;
   host: HostLoad = { load1: 1, cores: 8, memFreePct: 50 };
@@ -98,6 +102,7 @@ export class World {
     }
     if (cmd === "gh") return { stderr: "", ...this.gh(argv) };
     if (cmd === "hc") return this.hc.exec(cmd, argv);
+    if (cmd === "omo" && argv[0] === "host" && argv[1] === "session") return this.omoHost.exec(cmd, argv);
     if (cmd !== "herdr") return { stderr: "", ...this.reviewer(argv) };
     const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ result }), stderr: "" });
     const [group, verb, id] = argv;
@@ -168,16 +173,25 @@ export class World {
     return { code: 1, stdout: "", stderr: `unhandled ${argv.join(" ")}` };
   };
 
-  /** Deps over this world's recorders; `runtime` is the selected one (both are reachable by ref). */
-  deps(opts: { runtime?: TerminalKind } = {}): Deps {
+  /** Deps over this world's recorders; `runtime` is the selected terminal kind and `laneRuntime` overrides lanes. */
+  deps(opts: { runtime?: TerminalKind; laneRuntime?: RuntimeKind } = {}): Deps {
     const kind = opts.runtime ?? "herdr";
+    const laneKind = opts.laneRuntime;
     const quiet = { env: {}, sleep: async () => {} };
     return {
       store: new Store(mkdtempSync(join(tmpdir(), "dori-test-"))),
-      runtimes: new Runtimes(kind, (k) =>
-        k === "hc" ? new HcRuntime(this.exec, { ...quiet, log: () => {} }) : new HerdrRuntime(this.exec, "", quiet),
+      runtimes: new Runtimes(
+        kind,
+        (k) =>
+          k === "hc"
+            ? new HcRuntime(this.exec, { ...quiet, log: () => {} })
+            : k === "omo-host"
+              ? new OmoHostRuntime(this.exec, { env: {}, log: () => {}, now: () => this.clock })
+              : new HerdrRuntime(this.exec, "", quiet),
+        laneKind,
       ),
       choice: () => ({ kind, source: "config" }),
+      laneChoice: () => (laneKind === undefined ? undefined : { kind: laneKind, source: "config" }),
       exec: this.exec,
       now: () => this.clock,
       agentCmd: "omo",

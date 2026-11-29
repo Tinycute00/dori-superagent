@@ -1,21 +1,28 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import type { TerminalKind } from "./types.ts";
+import type { RuntimeKind, TerminalKind } from "./types.ts";
 
 export type RuntimeSource = "env" | "config" | "detect:HC_TERMINAL_ID" | "detect:HERDR_PANE_ID" | "detect:path";
 /** Only a terminal runtime is ever chosen here: the lead, duty and loops need one (lanes may open elsewhere). */
 export type RuntimeChoice = { readonly kind: TerminalKind; readonly source: RuntimeSource };
+export type LaneRuntimeSource = "env" | "config";
+/** Where new lanes open when configured separately from `runtime`; absent means new lanes follow `runtime`. */
+export type LaneRuntimeChoice = { readonly kind: RuntimeKind; readonly source: LaneRuntimeSource };
 
 /** No runtime could be chosen; the message is the one-line fix. */
 export class RuntimeChoiceError extends Error {}
 /** A runtime setting that is present but unusable (bad value, unreadable config file). */
 export class ConfigError extends Error {}
 
-// A record keyed by kind, so a new RuntimeKind cannot be left out here. Key order is not a preference: PATH detection
+// A record keyed by kind, so a new TerminalKind cannot be left out here. Key order is not a preference: PATH detection
 // asks for hc first, then herdr, whatever order the keys or the PATH entries have.
 const KIND_SET: Readonly<Record<TerminalKind, true>> = { herdr: true, hc: true };
 const KINDS = Object.keys(KIND_SET) as TerminalKind[];
 const isKind = (value: unknown): value is TerminalKind => KINDS.some((k) => k === value);
+
+const ALL_KIND_SET: Readonly<Record<RuntimeKind, true>> = { herdr: true, hc: true, "omo-host": true };
+const ALL_KINDS = Object.keys(ALL_KIND_SET) as RuntimeKind[];
+const isAnyKind = (value: unknown): value is RuntimeKind => ALL_KINDS.some((k) => k === value);
 
 const isExecutableFile = (path: string): boolean => {
   try {
@@ -30,7 +37,7 @@ const isExecutableFile = (path: string): boolean => {
 const nonEmpty = (value: string | undefined): string | undefined =>
   value === undefined || value === "" ? undefined : value;
 
-function configRuntime(configPath: string): TerminalKind | undefined {
+function readConfigObject(configPath: string): Record<string, unknown> | undefined {
   let text: string;
   try {
     text = readFileSync(configPath, "utf8");
@@ -46,10 +53,26 @@ function configRuntime(configPath: string): TerminalKind | undefined {
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
     throw new ConfigError(`${configPath} must hold a JSON object`);
-  if (!("runtime" in parsed)) return undefined;
-  const value: unknown = parsed.runtime;
+  return parsed as Record<string, unknown>;
+}
+
+function configRuntime(configPath: string): TerminalKind | undefined {
+  const parsed = readConfigObject(configPath);
+  if (parsed === undefined || !("runtime" in parsed)) return undefined;
+  const value = parsed["runtime"];
   if (!isKind(value))
     throw new ConfigError(`${configPath}: "runtime" must be "herdr" or "hc", got ${JSON.stringify(value)}`);
+  return value;
+}
+
+function configLaneRuntime(configPath: string): RuntimeKind | undefined {
+  const parsed = readConfigObject(configPath);
+  if (parsed === undefined || !("laneRuntime" in parsed)) return undefined;
+  const value = parsed["laneRuntime"];
+  if (!isAnyKind(value))
+    throw new ConfigError(
+      `${configPath}: "laneRuntime" must be "herdr", "hc" or "omo-host", got ${JSON.stringify(value)}`,
+    );
   return value;
 }
 
@@ -84,4 +107,23 @@ export function readRuntimeChoice(options: {
   throw new RuntimeChoiceError(
     `neither herdr nor hc is on PATH: install hc (herdr-core) or herdr, or set "runtime": "herdr" or "hc" in ${configPath}, or DORI_RUNTIME`,
   );
+}
+
+/**
+ * Which runtime new lanes open on when configured separately from `runtime`. Precedence: `DORI_LANE_RUNTIME` >
+ * the config file's `laneRuntime` key > undefined (lanes open on `runtime`). Accepts `herdr`, `hc` or `omo-host`.
+ */
+export function readLaneRuntimeChoice(options: {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly configPath: string;
+}): LaneRuntimeChoice | undefined {
+  const { env, configPath } = options;
+  const fromEnv = nonEmpty(env["DORI_LANE_RUNTIME"]);
+  if (fromEnv !== undefined) {
+    if (!isAnyKind(fromEnv))
+      throw new ConfigError(`DORI_LANE_RUNTIME must be "herdr", "hc" or "omo-host", got ${JSON.stringify(fromEnv)}`);
+    return { kind: fromEnv, source: "env" };
+  }
+  const fromConfig = configLaneRuntime(configPath);
+  return fromConfig === undefined ? undefined : { kind: fromConfig, source: "config" };
 }

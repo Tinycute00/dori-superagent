@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ConfigError, RuntimeChoiceError, readRuntimeChoice } from "../src/runtime/select.ts";
+import { ConfigError, RuntimeChoiceError, readLaneRuntimeChoice, readRuntimeChoice } from "../src/runtime/select.ts";
 
 const scratch = (): string => mkdtempSync(join(tmpdir(), "dori-select-"));
 
@@ -172,5 +172,55 @@ describe("readRuntimeChoice PATH detection is injectable", () => {
       RuntimeChoiceError,
     );
     expect(asked.every((p) => p.startsWith("/a/"))).toBe(true);
+  });
+});
+
+describe("readLaneRuntimeChoice", () => {
+  test.each([
+    [
+      "DORI_LANE_RUNTIME=omo-host beats config",
+      { DORI_LANE_RUNTIME: "omo-host" },
+      '{"laneRuntime":"hc"}',
+      "omo-host",
+      "env",
+    ],
+    ["DORI_LANE_RUNTIME=hc", { DORI_LANE_RUNTIME: "hc" }, undefined, "hc", "env"],
+    ["DORI_LANE_RUNTIME=herdr", { DORI_LANE_RUNTIME: "herdr" }, undefined, "herdr", "env"],
+    ["config laneRuntime=omo-host", {}, '{"laneRuntime":"omo-host"}', "omo-host", "config"],
+    [
+      "empty DORI_LANE_RUNTIME falls through to config",
+      { DORI_LANE_RUNTIME: "" },
+      '{"laneRuntime":"omo-host"}',
+      "omo-host",
+      "config",
+    ],
+  ] as const)("%s", (_, env, configText, kind, source) => {
+    const configPath = configText === undefined ? NO_CONFIG : config(configText);
+    expect(readLaneRuntimeChoice({ env, configPath })).toEqual({ kind, source });
+  });
+
+  test("returns undefined when neither DORI_LANE_RUNTIME nor config laneRuntime is set", () => {
+    expect(readLaneRuntimeChoice({ env: {}, configPath: NO_CONFIG })).toBeUndefined();
+    expect(
+      readLaneRuntimeChoice({ env: { DORI_LANE_RUNTIME: "" }, configPath: config('{"runtime":"hc"}') }),
+    ).toBeUndefined();
+  });
+
+  test("DORI_LANE_RUNTIME wins without reading a broken config", () => {
+    expect(readLaneRuntimeChoice({ env: { DORI_LANE_RUNTIME: "omo-host" }, configPath: config("not json") })).toEqual({
+      kind: "omo-host",
+      source: "env",
+    });
+  });
+
+  test("refuses invalid DORI_LANE_RUNTIME, invalid config laneRuntime, and broken config JSON", () => {
+    expect(() => readLaneRuntimeChoice({ env: { DORI_LANE_RUNTIME: "tmux" }, configPath: NO_CONFIG })).toThrow(
+      /DORI_LANE_RUNTIME.*"tmux"/,
+    );
+    const badVal = config('{"laneRuntime":"tmux"}');
+    expect(() => readLaneRuntimeChoice({ env: {}, configPath: badVal })).toThrow(ConfigError);
+    expect(() => readLaneRuntimeChoice({ env: {}, configPath: badVal })).toThrow(new RegExp(`${badVal}.*"tmux"`));
+    expect(() => readLaneRuntimeChoice({ env: {}, configPath: config('{"laneRuntime":null}') })).toThrow(ConfigError);
+    expect(() => readLaneRuntimeChoice({ env: {}, configPath: config("{ bad") })).toThrow(ConfigError);
   });
 });
