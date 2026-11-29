@@ -24,11 +24,12 @@ export async function create(exec: Exec, spec: CreateSpec): Promise<SessionRef> 
   const keys = Object.keys(spec.env);
   if (keys.length > 0)
     throw new Error(`an omo-host session cannot carry env (${keys.join(", ")}); pass it in the agent's commands`);
+  const model = spec.model?.trim() ? spec.model : undefined;
   const opened = await hostCall(exec, [
     "open",
     "--cwd",
     spec.cwd,
-    ...(spec.model === undefined ? [] : ["--model", spec.model]),
+    ...(model === undefined ? [] : ["--model", model]),
     "--name",
     sessionName(spec),
   ]);

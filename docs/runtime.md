@@ -158,7 +158,7 @@ The two loops are plain processes with no inbox and no agent, so they skip steps
 
 | Interface | omo-host |
 |---|---|
-| `create` | `open --cwd <cwd> --model <model> --name dori/<group>/<lane>`; the ref id is the durable session id (it survives a park and a host restart). An env is refused: the session runs in the host's environment |
+| `create` | `open --cwd <cwd> [--model <model>] --name dori/<group>/<lane>` (`--model` omitted when unset or blank); the ref id is the durable session id (it survives a park and a host restart). An env is refused: the session runs in the host's environment |
 | `start` | `prompt <id> <first prompt>` (not a shell command; see `AGENT_SESSION_KINDS`) |
 | `list` | `list` (observe-only), `activity` running/idle as working/idle; a group is the middle part of the name |
 | `probe` | `state <id>` (which resumes a parked session): a turn or compaction is `working`, else `idle`, an open question too, because in a host session the agent takes the answer as its next prompt; unknown is `gone`. The goal status comes from omo's goal record next to the session file |

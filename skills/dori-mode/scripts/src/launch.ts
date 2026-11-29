@@ -93,8 +93,8 @@ export const prepareLaunch = async (
   input: LaunchInput,
 ): Promise<{ readonly lane: Lane; readonly preamble: string; readonly warnings: string[] }> => {
   await validateLaunch(deps, input);
-  const model = input.model ?? deps.config.defaultModel;
-  const cwd = input.cwd ?? deps.config.defaultCwd;
+  const raw = input.model ?? deps.config.defaultModel;
+  const [model, cwd] = [raw.trim() ? raw : undefined, input.cwd ?? deps.config.defaultCwd];
   const briefFile = Bun.file(input.brief);
   if (!(await briefFile.exists())) throw new LaunchError(`brief not found: ${input.brief}`);
   const draft: Lane = {
@@ -104,7 +104,7 @@ export const prepareLaunch = async (
     brief: input.brief,
     done: input.done,
     cwd,
-    model,
+    ...(model === undefined ? {} : { model }),
     openedAt: iso(deps.clock),
     reportProtocol: "jsonl-v1",
     budget: {
@@ -138,8 +138,7 @@ const startLane = async (
   draft: Lane,
   preamble: string,
 ): Promise<{ readonly lane: Lane; readonly startup: string }> => {
-  const model = input.model ?? deps.config.defaultModel;
-  const cwd = input.cwd ?? deps.config.defaultCwd;
+  const [model, cwd] = [draft.model, input.cwd ?? deps.config.defaultCwd];
   await Bun.write(input.brief, preamble);
   const rts = runtimesOf(deps);
   const group = deps.config.laneWorkspace || undefined;
@@ -149,8 +148,8 @@ const startLane = async (
     hosted = AGENT_SESSION_KINDS.has(rts.lane.kind);
     // #197: the state dir may come from the config file, so the lane gets it absolute (DORI_CONFIG: laneLaunchEnv).
     const env = hosted ? {} : { ...laneEnv(), DORI_STATE_DIR: resolve(deps.config.stateDir) };
-    const spec = { name: input.key, role: "lane", container: "tab", cwd, env, model } as const;
-    ref = await rts.lane.create(group === undefined ? spec : { ...spec, group });
+    const opt = { ...(group === undefined ? {} : { group }), ...(model === undefined ? {} : { model }) };
+    ref = await rts.lane.create({ name: input.key, role: "lane", container: "tab", cwd, env, ...opt });
   } catch (e) {
     if (e instanceof LaunchError) throw e;
     throw new LaunchError(`session create failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -170,9 +169,8 @@ const startLane = async (
   });
   const prompt = `${deps.config.launchKeywords}. Read and execute the lane brief at ${input.brief} in full. You are the ${input.key} lane; report as the brief's footer says.`;
   try {
-    await rts
-      .for(ref)
-      .start(ref, hosted ? prompt : fill(deps.config.agentCommand, { model, prompt }).map(quoteForPane).join(" "));
+    const argv = hosted ? null : fill(deps.config.agentCommand, { model: model ?? "", prompt });
+    await rts.for(ref).start(ref, argv ? argv.map(quoteForPane).join(" ") : prompt);
   } catch (e) {
     return { lane, startup: `STARTUP_ERROR ${input.key} ${pane}: start failed: ${lastLines(String(e))}` };
   }

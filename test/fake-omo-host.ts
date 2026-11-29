@@ -31,6 +31,11 @@ const flag = (args: readonly string[], name: string): string | undefined => {
   return at >= 0 ? args[at + 1] : undefined;
 };
 
+const validModel = (value: string): boolean => {
+  const slash = value.indexOf("/");
+  return slash > 0 && value.slice(0, slash).trim() !== "" && value.slice(slash + 1).trim() !== "";
+};
+
 export const goalFile = (s: HostSession): string =>
   join(dirname(String(s.state["sessionFile"])), "extensions", "goal", `${s.id}.json`);
 export const writeGoal = (s: HostSession, status: string): void => {
@@ -75,6 +80,8 @@ export class FakeOmoHost {
       return refuse(refused);
     }
     if (verb === "open") {
+      if (args.includes("--model") && !validModel(flag(args, "--model") ?? ""))
+        return { code: 1, stdout: "", stderr: "Model must be provider/id.\n" };
       const id = `00000000-0000-4000-8000-${String(this.sessions.size + 1).padStart(12, "0")}`;
       const name = flag(args, "--name");
       this.add({ id, cwd: flag(args, "--cwd") ?? "/", ...(name === undefined ? {} : { name }) });
